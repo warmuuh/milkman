@@ -23,6 +23,9 @@ import org.apache.commons.lang3.tuple.Pair;
 import java.io.IOException;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -32,6 +35,12 @@ public class OpenapiImporterV30 {
     public Pair<Collection, List<NewEnvironemtKey>> importCollection(String content, List<Environment> environments) throws IOException {
         SwaggerParseResult res = new OpenAPIV3Parser().readContents(content);
         OpenAPI spec = res.getOpenAPI();
+        if (spec == null) {
+            String details = res.getMessages() == null || res.getMessages().isEmpty()
+                    ? "unrecognized format"
+                    : String.join(", ", res.getMessages());
+            throw new IllegalArgumentException("Failed to parse OpenAPI spec: " + details);
+        }
 
 
         LinkedList<RequestContainer> requests = new LinkedList<>();
@@ -39,7 +48,7 @@ public class OpenapiImporterV30 {
         LinkedList<NewEnvironemtKey> newEnvironemtKeys = new LinkedList<>();
 
         int idx = 0;
-        for (Server server : spec.getServers()) {
+        for (Server server : Optional.ofNullable(spec.getServers()).orElse(List.of())) {
             String serverId = toServerId(server, spec, idx);
             newEnvironemtKeys.add(new NewEnvironemtKey("", serverId, server.getUrl()));
             idx++;
@@ -47,7 +56,8 @@ public class OpenapiImporterV30 {
 
         String host = newEnvironemtKeys.stream().findAny().map(k -> "{{"+k.getKeyName()+"}}").orElse("http://localhost:8080");
 
-        spec.getPaths().entrySet().stream()
+        // paths are optional since OpenAPI 3.1 (e.g. webhook-only specs)
+        Optional.ofNullable(spec.getPaths()).map(Map::entrySet).orElse(Set.of()).stream()
             .map(p -> toRequests(host, p.getKey(), p.getValue()))
             .forEach(requests::addAll);
 
@@ -86,7 +96,7 @@ public class OpenapiImporterV30 {
         String qryStr = "";
         if (operation.getParameters() != null){
             qryStr = operation.getParameters().stream()
-                    .filter(p -> p.getIn().equals("query") && p.getRequired())
+                    .filter(p -> "query".equals(p.getIn()) && Boolean.TRUE.equals(p.getRequired()))
                     .map(p -> p.getName() + "=")
                     .collect(Collectors.joining("&", "?", ""));
             //if it only contains prefix
@@ -107,7 +117,7 @@ public class OpenapiImporterV30 {
 
         if (operation.getParameters() != null) {
             operation.getParameters().stream()
-                    .filter(p -> p.getIn().equals("header") && p.getRequired())
+                    .filter(p -> "header".equals(p.getIn()) && Boolean.TRUE.equals(p.getRequired()))
                     .map(p -> new HeaderEntry(UUID.randomUUID().toString(), p.getName(), "", true))
                     .forEach(headers.getEntries()::add);
         }
