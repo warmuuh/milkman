@@ -46,7 +46,10 @@ public class OpenapiImporterPlugin implements ImporterPlugin {
 ////			.onFailure(e -> log.warn("collection v2.1 import failed", e))
 //		.orElse(() -> importPostmanDump(content, workspace, toaster))
 ////			.onFailure(e -> log.warn("dump import failed", e))
-                .ifFailure(e -> toaster.showToast("Failed to import data. unrecognized format."));
+                .ifFailure(e -> {
+                    log.warn("OpenAPI import failed", e);
+                    toaster.showToast("Failed to import OpenAPI spec: " + e.getMessage());
+                });
 
         return true;
     }
@@ -71,7 +74,7 @@ public class OpenapiImporterPlugin implements ImporterPlugin {
 
             workspace.getCollections().add(collection);
 
-            toaster.showToast("Imported Openapi Spec (V3.0): " + collection.getName());
+            toaster.showToast("Imported OpenAPI Spec: " + collection.getName());
             return null;
         });
     }

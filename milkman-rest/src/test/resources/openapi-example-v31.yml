@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Simple API v31
+  version: 1.0.0
+  summary: OpenAPI 3.1 sample using 3.1-only features
+servers:
+  - url: https://api.example.com/v1
+    description: Production
+paths:
+  /items:
+    get:
+      operationId: listItems
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Item'
+  /items/{id}:
+    get:
+      operationId: getItem
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ok
+webhooks:
+  itemCreated:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Item'
+      responses:
+        '200':
+          description: ok
+components:
+  schemas:
+    Item:
+      type: object
+      properties:
+        id:
+          type: string
+        priceCents:
+          type: integer
+        note:
+          type: [string, 'null']
