@@ -33,6 +33,23 @@ The importer will be available in version 5.7.0 but is already implemented in th
  * To install, run `brew install --cask milkman`. All plugins are included.
  * To update, run `brew upgrade --cask milkman`
 
+# Using a system Java/JavaFX runtime on Linux
+
+The Linux distribution includes a JRE with JavaFX, and that bundled runtime is the recommended way to run Milkman. If you prefer to use the distribution's system packages, make a copy of `milkman-dist/src/bin/linux/milkman.sh` (or the `milkman.sh` in your release directory) and adjust the copy:
+
+1. Set `JAVA` to your system Java executable, for example `JAVA=/usr/bin/java`, and remove the `chmod` command that refers to `jre-linux64`.
+2. Add the JavaFX module path and modules to `BASE_OPTS`. On Debian/Ubuntu with OpenJFX installed, the module path is commonly `/usr/share/openjfx/lib`:
+
+   ```sh
+   --module-path /usr/share/openjfx/lib \
+   --add-modules javafx.controls,javafx.graphics,javafx.base \
+   ```
+
+3. Keep the existing `--add-exports` and `--add-opens` options; Milkman needs them for some JavaFX internals.
+4. The AOT-cache options in the current script require a Java runtime that supports them. If your system Java is older, remove the AOT recording/creation blocks and run Java directly with `$BASE_OPTS`.
+
+Use Java and JavaFX versions matching the Milkman release you are running (see the [Changelog](changelog.md) and the project `pom.xml`). A distribution's “default JRE” can be older than the version Milkman was built and tested with. System-runtime setups are user-maintained rather than part of the packaged-release test matrix.
+
 # Changes
 
 latest changes can be seen in the [Changelog](changelog.md)
