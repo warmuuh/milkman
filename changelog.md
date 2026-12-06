@@ -8,6 +8,7 @@ version 5.13.0 - upcoming:
   * added native macOS Apple Silicon (arm64) distribution — previously only an x86_64 bundle was shipped, forcing Rosetta
   * bundled runtimes now include the Server VM (C2) across all platforms, improving warm startup
   * fixed curl import of commands with `--data-urlencode` or value-less flags like `--location` ([#231](https://github.com/warmuuh/milkman/issues/231))
+  * curl import supports `-G`/`--get`, `-u`/`--user` and inline option values like `-XPOST` ([#234](https://github.com/warmuuh/milkman/issues/234))
 
 version 5.12.0:
   * upgraded reactor to 3.7.0
