@@ -7,6 +7,7 @@ version 5.13.0 - upcoming:
   * reduced cold-start time (~2.0s → ~0.7s) via launch-script AOTCache and startup code fixes
   * added native macOS Apple Silicon (arm64) distribution — previously only an x86_64 bundle was shipped, forcing Rosetta
   * bundled runtimes now include the Server VM (C2) across all platforms, improving warm startup
+  * fixed curl import of commands with `--data-urlencode` or value-less flags like `--location` ([#231](https://github.com/warmuuh/milkman/issues/231))
 
 version 5.12.0:
   * upgraded reactor to 3.7.0
