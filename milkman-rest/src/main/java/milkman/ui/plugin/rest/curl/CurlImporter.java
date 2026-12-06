@@ -59,6 +59,20 @@ public class CurlImporter implements ImporterPlugin {
 
   private static final List<String> DATA_OPTIONS = List.of("-d", "--data", "--data-ascii", "--data-binary", "--data-raw");
   private static final String DATA_URLENCODE_OPTION = "--data-urlencode";
+  private static final List<String> NON_BASIC_AUTH_OPTIONS = List.of("--digest", "--ntlm", "--negotiate", "--anyauth");
+
+  /**
+   * An option with its value ({@code null} for flags) or, with a {@code null} name, a positional argument.
+   */
+  record Argument(String name, String value) {
+    boolean is(String... names) {
+      return is(Arrays.asList(names));
+    }
+
+    boolean is(Collection<String> names) {
+      return name != null && names.contains(name);
+    }
+  }
 
   @Override
   @SneakyThrows
@@ -86,19 +100,27 @@ public class CurlImporter implements ImporterPlugin {
     if (args.length < 2 || !args[0].equals("curl")) {
       throw new IllegalArgumentException("No valid curl command");
     }
-    var argumentList = Arrays.asList(args);
+    var arguments = normalize(Arrays.asList(args).subList(1, args.length));
 
-    String url = extractUrl(argumentList);
-    String body = extractBody(argumentList);
-    String method = extractMethod(argumentList, body);
+    String url = extractUrl(arguments);
+    String data = extractData(arguments);
+    boolean dataInQuery = arguments.stream().anyMatch(a -> a.is("-G", "--get"));
+    String body = dataInQuery ? "" : data;
+    if (dataInQuery && !data.isEmpty()) {
+      url += (url.contains("?") ? "&" : "?") + data;
+    }
+    String method = extractMethod(arguments, body);
 
     var request = new RestRequestContainer("New Request", url, method);
     var headerAspect = new RestHeaderAspect();
-    var headers = extractHeaders(argumentList);
-    if (!body.isEmpty() && headers.stream().noneMatch(h -> h.getName().equalsIgnoreCase("Content-Type"))) {
+    var headers = extractHeaders(arguments);
+    if (!body.isEmpty() && !hasHeader(headers, "Content-Type")) {
       // curl sends data as form data unless told otherwise
       headers.add(new HeaderEntry(UUID.randomUUID().toString(), "Content-Type", "application/x-www-form-urlencoded", true));
     }
+    extractBasicAuth(arguments)
+        .filter(auth -> !hasHeader(headers, "Authorization"))
+        .ifPresent(auth -> headers.add(new HeaderEntry(UUID.randomUUID().toString(), "Authorization", auth, true)));
     headerAspect.setEntries(headers);
     request.addAspect(headerAspect);
 
@@ -109,18 +131,58 @@ public class CurlImporter implements ImporterPlugin {
   }
 
   /**
+   * Splits the raw arguments into options with their values and positional arguments. Handles
+   * separate values ({@code -X POST}), inline values ({@code -XPOST}, {@code --request=POST}) and
+   * combined short flags ({@code -sSL}, {@code -sX POST}, {@code -sXPOST}).
+   */
+  static List<Argument> normalize(List<String> rawArguments) {
+    List<Argument> arguments = new ArrayList<>();
+    for (int i = 0; i < rawArguments.size(); i++) {
+      String argument = rawArguments.get(i);
+      String next = i + 1 < rawArguments.size() ? rawArguments.get(i + 1) : null;
+      if (argument.startsWith("--")) {
+        int eq = argument.indexOf('=');
+        if (FLAGS_WITHOUT_VALUE.contains(argument)) {
+          arguments.add(new Argument(argument, null));
+        } else if (eq > 2) {
+          arguments.add(new Argument(argument.substring(0, eq), argument.substring(eq + 1)));
+        } else {
+          arguments.add(new Argument(argument, next));
+          i++;
+        }
+      } else if (argument.startsWith("-") && argument.length() > 1) {
+        for (int c = 1; c < argument.length(); c++) {
+          String option = "-" + argument.charAt(c);
+          if (FLAGS_WITHOUT_VALUE.contains(option)) {
+            arguments.add(new Argument(option, null));
+          } else if (c < argument.length() - 1) {
+            arguments.add(new Argument(option, argument.substring(c + 1)));
+            break;
+          } else {
+            arguments.add(new Argument(option, next));
+            i++;
+          }
+        }
+      } else {
+        arguments.add(new Argument(null, argument));
+      }
+    }
+    return arguments;
+  }
+
+  /**
    * Like curl, all data options are joined with '&amp;' in the order they are given.
    */
-  private static String extractBody(List<String> argumentList) {
+  private static String extractData(List<Argument> arguments) {
     List<String> parts = new LinkedList<>();
-    for (int i = 1; i < argumentList.size() - 1; i++) {
-      String argument = argumentList.get(i);
-      if (DATA_OPTIONS.contains(argument)) {
-        parts.add(argumentList.get(++i));
-      } else if (DATA_URLENCODE_OPTION.equals(argument)) {
-        parts.add(urlEncodeData(argumentList.get(++i)));
-      } else if (takesValue(argument)) {
-        i++;
+    for (Argument argument : arguments) {
+      if (argument.value() == null) {
+        continue;
+      }
+      if (argument.is(DATA_OPTIONS)) {
+        parts.add(argument.value());
+      } else if (argument.is(DATA_URLENCODE_OPTION)) {
+        parts.add(urlEncodeData(argument.value()));
       }
     }
     return String.join("&", parts);
@@ -149,61 +211,52 @@ public class CurlImporter implements ImporterPlugin {
     return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
-  private static String extractMethod(List<String> argumentList, String body) {
-    var values = getArgumentValues(argumentList, List.of("-X", "--request"));
+  private static String extractMethod(List<Argument> arguments, String body) {
+    var values = getArgumentValues(arguments, "-X", "--request");
     if (!values.isEmpty()) {
-      return values.get(0);
+      return values.get(values.size() - 1);
     }
-    if (argumentList.contains("-I") || argumentList.contains("--head")) {
+    if (arguments.stream().anyMatch(a -> a.is("-I", "--head"))) {
       return "HEAD";
     }
     return body.isEmpty() ? "GET" : "POST";
   }
 
-  private static String extractUrl(List<String> argumentList) {
-    var values = getArgumentValues(argumentList, List.of("--url"));
+  private static String extractUrl(List<Argument> arguments) {
+    var values = getArgumentValues(arguments, "--url");
     if (!values.isEmpty()) {
       return values.get(0);
     }
-    for (int i = 1; i < argumentList.size(); i++) {
-      String argument = argumentList.get(i);
-      if (argument.startsWith("-") && argument.length() > 1) {
-        if (takesValue(argument)) {
-          i += 1;
-        }
-        continue;
-      }
-      return argument;
-    }
-
-    throw new IllegalArgumentException("Failed to extract url");
+    return arguments.stream()
+        .filter(a -> a.name() == null)
+        .map(Argument::value)
+        .findFirst()
+        .orElseThrow(() -> new IllegalArgumentException("Failed to extract url"));
   }
 
   /**
-   * Whether the option is followed by a separate value. Combined short flags like {@code -sSL}
-   * take no value, unless the last one does (e.g. {@code -sX POST}).
+   * {@code -u user:password} becomes a basic-auth header. Without a password curl would prompt for
+   * it, so an empty one is used. Other auth schemes can't be expressed as a static header.
    */
-  private static boolean takesValue(String argument) {
-    if (!argument.startsWith("-") || argument.length() < 2 || FLAGS_WITHOUT_VALUE.contains(argument)) {
-      return false;
+  private static Optional<String> extractBasicAuth(List<Argument> arguments) {
+    var values = getArgumentValues(arguments, "-u", "--user");
+    if (values.isEmpty() || arguments.stream().anyMatch(a -> a.is(NON_BASIC_AUTH_OPTIONS))) {
+      return Optional.empty();
     }
-    if (argument.startsWith("--") || argument.length() == 2) {
-      return true;
+    String credentials = values.get(values.size() - 1);
+    if (!credentials.contains(":")) {
+      credentials += ":";
     }
-    for (int i = 1; i < argument.length(); i++) {
-      if (!FLAGS_WITHOUT_VALUE.contains("-" + argument.charAt(i))) {
-        // e.g. -XPOST carries its value inline, -sX takes the next argument
-        return i == argument.length() - 1;
-      }
-    }
-    return false;
+    return Optional.of("Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
   }
 
-  static List<HeaderEntry> extractHeaders(List<String> arguments) {
-    List<String> values = getArgumentValues(arguments, List.of("-H", "--header"));
+  private static boolean hasHeader(List<HeaderEntry> headers, String name) {
+    return headers.stream().anyMatch(h -> h.getName().equalsIgnoreCase(name));
+  }
 
+  private static List<HeaderEntry> extractHeaders(List<Argument> arguments) {
     List<HeaderEntry> headers = new LinkedList<>();
-    for (String header : values) {
+    for (String header : getArgumentValues(arguments, "-H", "--header")) {
       int firstColon = header.indexOf(':');
       if (firstColon >= 0) {
         String headerName = header.substring(0, firstColon).trim();
@@ -214,19 +267,14 @@ public class CurlImporter implements ImporterPlugin {
         headers.add(new HeaderEntry(UUID.randomUUID().toString(), headerName, headerValue, true));
       }
     }
-
     return headers;
   }
 
-  private static List<String> getArgumentValues(List<String> arguments, List<String> argumentNames) {
-    List<String> values = new LinkedList<>();
-    for (int i = 0; i < arguments.size(); i++) {
-      String argument = arguments.get(i);
-      if (argumentNames.contains(argument) && arguments.size() > i + 1) {
-        values.add(arguments.get(i + 1));
-      }
-    }
-    return values;
+  private static List<String> getArgumentValues(List<Argument> arguments, String... names) {
+    return arguments.stream()
+        .filter(a -> a.is(names) && a.value() != null)
+        .map(Argument::value)
+        .toList();
   }
 
 

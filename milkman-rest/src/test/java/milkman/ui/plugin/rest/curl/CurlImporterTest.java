@@ -80,6 +80,76 @@ class CurlImporterTest {
     }
 
     @Test
+    void shouldMoveDataIntoQueryStringWithGet() {
+        var request = CurlImporter.parse("curl -G https://example.com/search?lang=en -d q=milk --data-urlencode 'tag=a b'");
+
+        assertThat(request.getUrl()).isEqualTo("https://example.com/search?lang=en&q=milk&tag=a%20b");
+        assertThat(request.getHttpMethod()).isEqualTo("GET");
+        assertThat(body(request)).isEmpty();
+        assertThat(headers(request)).isEmpty();
+    }
+
+    @Test
+    void shouldStartQueryStringWithGetWhenUrlHasNone() {
+        var request = CurlImporter.parse("curl --get -d q=milk https://example.com/search");
+
+        assertThat(request.getUrl()).isEqualTo("https://example.com/search?q=milk");
+        assertThat(request.getHttpMethod()).isEqualTo("GET");
+    }
+
+    @Test
+    void shouldTurnUserIntoBasicAuthHeader() {
+        var request = CurlImporter.parse("curl -u user:pass https://example.com");
+
+        assertThat(headers(request)).containsExactly("Authorization: Basic dXNlcjpwYXNz");
+    }
+
+    @Test
+    void shouldUseEmptyPasswordForUserWithoutPassword() {
+        var request = CurlImporter.parse("curl --user user https://example.com");
+
+        assertThat(headers(request)).containsExactly("Authorization: Basic dXNlcjo=");
+    }
+
+    @Test
+    void shouldKeepExplicitAuthorizationHeaderOverUser() {
+        var request = CurlImporter.parse("curl -u user:pass -H 'Authorization: Bearer token' https://example.com");
+
+        assertThat(headers(request)).containsExactly("Authorization: Bearer token");
+    }
+
+    @Test
+    void shouldIgnoreUserForNonBasicAuthSchemes() {
+        var request = CurlImporter.parse("curl --digest -u user:pass https://example.com");
+
+        assertThat(headers(request)).isEmpty();
+    }
+
+    @Test
+    void shouldReadInlineOptionValues() {
+        var request = CurlImporter.parse("curl -XPUT -HAccept:text/plain --header=X-Id:1 -d{} https://example.com");
+
+        assertThat(request.getUrl()).isEqualTo("https://example.com");
+        assertThat(request.getHttpMethod()).isEqualTo("PUT");
+        assertThat(body(request)).isEqualTo("{}");
+        assertThat(headers(request)).containsExactly("Accept: text/plain", "X-Id: 1", "Content-Type: application/x-www-form-urlencoded");
+    }
+
+    @Test
+    void shouldReadLongOptionWithEquals() {
+        var request = CurlImporter.parse("curl --request=DELETE --url=https://example.com/1");
+
+        assertThat(request.getUrl()).isEqualTo("https://example.com/1");
+        assertThat(request.getHttpMethod()).isEqualTo("DELETE");
+    }
+
+    @Test
+    void shouldReadValueOfCombinedShortFlags() {
+        assertThat(CurlImporter.parse("curl -sX POST https://example.com").getHttpMethod()).isEqualTo("POST");
+        assertThat(CurlImporter.parse("curl -sLXPATCH https://example.com").getHttpMethod()).isEqualTo("PATCH");
+    }
+
+    @Test
     void shouldRejectNonCurlCommand() {
         assertThatThrownBy(() -> CurlImporter.parse("wget https://example.com"))
             .isInstanceOf(IllegalArgumentException.class);
